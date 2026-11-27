@@ -31,14 +31,36 @@ jobs:
       - name: Build VirusGram Linux
         run: |
           docker run --rm \
-            -u $(id -u) \
+            -u 0 \
             -v "$PWD:/usr/src/tdesktop" \
             -e CONFIG=Release \
             ghcr.io/telegramdesktop/tdesktop/centos_env:latest \
-            /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
-            -D TDESKTOP_API_ID=2040 \
-            -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627 \
-            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
+            bash -c '
+              set -e
+              if [ ! -f /usr/local/lib/cmake/ada/adaConfig.cmake ] && [ ! -f /usr/local/lib64/cmake/ada/adaConfig.cmake ]; then
+                echo "Installing ada v3.2.4..."
+                git clone -b v3.2.4 --depth=1 https://github.com/ada-url/ada.git /tmp/ada
+                cmake -B /tmp/ada/build /tmp/ada -DADA_TESTING=OFF -DADA_TOOLS=OFF -DADA_INCLUDE_URL_PATTERN=OFF
+                cmake --build /tmp/ada/build -j
+                cmake --install /tmp/ada/build
+                rm -rf /tmp/ada
+              fi
+              if [ ! -f /usr/local/lib/cmake/tde2e/tde2eConfig.cmake ] && [ ! -f /usr/local/lib64/cmake/tde2e/tde2eConfig.cmake ]; then
+                echo "Installing tde2e..."
+                git init /tmp/tde2e && cd /tmp/tde2e
+                git remote add origin https://github.com/tdlib/td.git
+                git fetch --depth=1 origin 51743dfd01dff6179e2d8f7095729caa4e2222e9
+                git reset --hard FETCH_HEAD
+                cmake -B build . -DTD_E2E_ONLY=ON
+                cmake --build build -j
+                cmake --install build
+                cd /usr/src/tdesktop && rm -rf /tmp/tde2e
+              fi
+              /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
+                -D TDESKTOP_API_ID=2040 \
+                -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627 \
+                -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
+            '
 
       - name: Collect Linux Binary
         run: |
@@ -77,6 +99,7 @@ jobs:
           mkdir %userprofile%\TBuild\Libraries
           mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
           echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
 
       - name: Checkout code
         uses: actions/checkout@v4
@@ -95,16 +118,34 @@ jobs:
           nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
           nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
 
+      - name: ThirdParty cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: win-third-party-${{ hashFiles('TBuild/virusgram-desktop/Telegram/build/prepare/prepare.py') }}
+          restore-keys: win-third-party-
+
+      - name: Libraries cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: win-x64-libs-${{ hashFiles('TBuild/virusgram-desktop/Telegram/build/prepare/prepare.py') }}
+          restore-keys: win-x64-libs-
+
       - name: Prepare third-party libraries
         run: |
           set CARGO_INCREMENTAL=0
           %TBUILD%\virusgram-desktop\Telegram\build\prepare\win.bat skip-release silent
 
+      - name: Free up intermediate library build files
+        shell: bash
+        run: find "$LibrariesPath" '(' '(' ! '(' -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*' ')' -type f ')' -o -empty ')' -delete
+
       - name: Configure & Build Windows EXE
         run: |
           cd %TBUILD%\virusgram-desktop\Telegram
-          call configure.bat x64 -D TDESKTOP_API_ID=2040 -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627 -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
-          cmake --build ..\out --config Release --parallel
+          call configure.bat x64 -D CMAKE_CONFIGURATION_TYPES=Debug -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= -D TDESKTOP_API_ID=2040 -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627 -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
+          cmake --build ..\out --config Debug --parallel
 
       - name: Collect Windows EXE
         shell: pwsh
