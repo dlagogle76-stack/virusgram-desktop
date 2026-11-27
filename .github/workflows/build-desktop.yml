@@ -10,68 +10,111 @@ jobs:
     name: Build Linux Binary
     runs-on: ubuntu-latest
     steps:
+      - name: Free up disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+
       - name: Checkout code
         uses: actions/checkout@v4
         with:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Prepare Linux build
-        run: |
-          chmod +x Telegram/build/prepare/linux.sh
-          ./Telegram/build/prepare/linux.sh
+      - name: Pull Official CentOS Build Container
+        run: docker pull ghcr.io/telegramdesktop/tdesktop/centos_env:latest
 
-      - name: Build with Official CentOS Docker Container
+      - name: Build VirusGram Linux
         run: |
           docker run --rm \
             -u $(id -u) \
             -v "$PWD:/usr/src/tdesktop" \
+            -e CONFIG=Release \
             ghcr.io/telegramdesktop/tdesktop/centos_env:latest \
             /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
             -D TDESKTOP_API_ID=2040 \
-            -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627
+            -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627 \
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
+
+      - name: Collect Linux Binary
+        run: |
+          mkdir -p artifact
+          find out -maxdepth 4 -type f -executable \( -name "VirusGram*" -o -name "Telegram*" \) -exec cp {} artifact/ \;
+          ls -lh artifact/
 
       - name: Upload Linux Binary
         uses: actions/upload-artifact@v4
         with:
           name: VirusGram-Linux-x64
-          path: |
-            out/Release/VirusGram
-            out/bin/VirusGram
-            out/Release/bin/VirusGram
+          path: artifact/
 
   build-windows:
     name: Build Windows EXE
-    runs-on: windows-2022
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: cmd
     steps:
+      - name: Clean up preinstalled software
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
+      - name: Prepare directories
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+
       - name: Checkout code
         uses: actions/checkout@v4
         with:
           submodules: recursive
           fetch-depth: 1
+          path: TBuild\virusgram-desktop
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - name: Setup MSVC Native Tools
+        uses: Eden-CI/msvc-dev-cmd@master
         with:
-          python-version: '3.10'
+          arch: x64
+
+      - name: NuGet sources
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
 
       - name: Prepare third-party libraries
-        shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          cd Telegram
-          call configure.bat x64 -D TDESKTOP_API_ID=2040 -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627
+          set CARGO_INCREMENTAL=0
+          %TBUILD%\virusgram-desktop\Telegram\build\prepare\win.bat skip-release silent
 
-      - name: Build with CMake / MSBuild
-        shell: cmd
+      - name: Configure & Build Windows EXE
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          cmake --build out --config Release --target Telegram
+          cd %TBUILD%\virusgram-desktop\Telegram
+          call configure.bat x64 -D TDESKTOP_API_ID=2040 -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627 -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
+          cmake --build ..\out --config Release --parallel
+
+      - name: Collect Windows EXE
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifact
+          Get-ChildItem -Path "$env:TBUILD\virusgram-desktop\out" -Recurse -Filter "*.exe" | Copy-Item -Destination artifact/
+          Get-ChildItem artifact/
 
       - name: Upload Windows EXE
         uses: actions/upload-artifact@v4
         with:
           name: VirusGram-Windows-x64
-          path: |
-            out/Release/VirusGram.exe
-            out/bin/VirusGram.exe
+          path: artifact/
