@@ -56,6 +56,24 @@ jobs:
                 cmake --install build
                 cd /usr/src/tdesktop && rm -rf /tmp/tde2e
               fi
+              if [ ! -f /usr/local/lib/libtlottie.a ] && [ ! -f /usr/local/lib64/libtlottie.a ]; then
+                echo "Installing tlottie..."
+                export RUSTUP_HOME=/tmp/rustup
+                export CARGO_HOME=/tmp/cargo
+                curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
+                export PATH="$CARGO_HOME/bin:$PATH"
+                git init /tmp/tlottie && cd /tmp/tlottie
+                git remote add origin https://github.com/dkaraush/tlottie.git
+                git fetch --depth=1 origin 31f1b542f88e7b4be9a01e749920d857535fc715
+                git reset --hard FETCH_HEAD
+                curl -sL https://raw.githubusercontent.com/desktop-app/patches/519aaa084608fa6f9a2bfbd1959d133c44d94227/tlottie.patch -o /tmp/tlottie.patch
+                git apply /tmp/tlottie.patch
+                cargo rustc --lib --release --locked --features c-api --crate-type staticlib --target x86_64-unknown-linux-gnu
+                mkdir -p /usr/local/lib /usr/local/include/tlottie
+                objcopy --strip-debug target/x86_64-unknown-linux-gnu/release/libtlottie.a /usr/local/lib/libtlottie.a
+                cp include/tlottie.h /usr/local/include/tlottie/tlottie.h
+                cd /usr/src/tdesktop && rm -rf /tmp/tlottie /tmp/tlottie.patch /tmp/rustup /tmp/cargo
+              fi
               /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
                 -D TDESKTOP_API_ID=2040 \
                 -D TDESKTOP_API_HASH=b18441a1ff607e10a989891a5462e627 \
@@ -112,6 +130,7 @@ jobs:
         uses: Eden-CI/msvc-dev-cmd@master
         with:
           arch: x64
+          toolset: '14.44'
 
       - name: NuGet sources
         run: |

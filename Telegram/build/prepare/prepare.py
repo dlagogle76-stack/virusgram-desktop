@@ -770,6 +770,8 @@ win:
 stage('dav1d', """
     git clone -b 1.5.4 https://code.videolan.org/videolan/dav1d.git
     cd dav1d
+win:
+    %THIRDPARTY_DIR%\\msys64\\usr\\bin\\sed.exe -i "s/#if defined(__clang__) && __has_include_next(<stdatomic.h>)/#if defined(__clang__)/" include/compat/msvc/stdatomic.h
 win32:
     SET "TARGET=x86"
     SET "DAV1D_ASM_DISABLE=-Denable_asm=false"
